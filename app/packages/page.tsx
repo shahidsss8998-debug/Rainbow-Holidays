@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Clock, MapPin, ArrowRight, Tag, Filter } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { fetchPackages } from '@/lib/api';
 import type { Package, PackageCategory } from '@/lib/types';
 
 const categoryColors: Record<string, string> = {
@@ -31,13 +31,37 @@ export default function PackagesPage() {
   const [maxDays, setMaxDays] = useState(10);
 
   useEffect(() => {
-    async function fetchPackages() {
-      const { data } = await supabase.from('packages').select('*').eq('available', true).order('price');
-      setPackages((data as Package[]) ?? []);
-      setFiltered((data as Package[]) ?? []);
-      setLoading(false);
+    async function loadPackages() {
+      try {
+        const data = await fetchPackages();
+        const mappedPackages = (data as any[]).map((pkg) => ({
+          id: pkg._id || pkg.id,
+          name: pkg.title || pkg.name || 'Package',
+          days: Number(pkg.duration?.match(/\d+/)?.[0] ?? 1),
+          destinations: pkg.destinations || [],
+          price: pkg.price || 0,
+          description: pkg.description || '',
+          image_url: pkg.image || pkg.image_url || '',
+          itinerary: pkg.itinerary || [],
+          highlights: pkg.highlights || [],
+          available: pkg.available ?? (pkg.availableDates?.length > 0),
+          category: pkg.category || 'leisure',
+          created_at: pkg.createdAt || pkg.created_at || '',
+          updated_at: pkg.updatedAt || pkg.updated_at || '',
+        })) as Package[];
+
+        setPackages(mappedPackages);
+        setFiltered(mappedPackages);
+      } catch (error) {
+        console.error('Failed to load packages from backend:', error);
+        setPackages([]);
+        setFiltered([]);
+      } finally {
+        setLoading(false);
+      }
     }
-    fetchPackages();
+
+    loadPackages();
   }, []);
 
   useEffect(() => {

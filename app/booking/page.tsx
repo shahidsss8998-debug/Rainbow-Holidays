@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import { createRazorpayOrder, verifyRazorpayPayment } from '@/lib/api';
 import type { Vehicle, Package } from '@/lib/types';
 import { Calendar, MapPin, Users, Phone, Mail, User, CircleCheck as CheckCircle, ArrowRight, Car, Package as PackageIcon, MessageCircle } from 'lucide-react';
 
@@ -11,6 +12,16 @@ const keralaLocations = [
   'Kochi', 'Munnar', 'Alleppey', 'Wayanad', 'Kovalam', 'Thekkady',
   'Thrissur', 'Kozhikode', 'Trivandrum', 'Palakkad', 'Pattambi', 'Guruvayur',
 ];
+
+function loadRazorpayScript(src: string) {
+  return new Promise<boolean>((resolve) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 function BookingForm() {
   const searchParams = useSearchParams();
@@ -112,13 +123,82 @@ function BookingForm() {
       notes,
     };
 
-    const { error: err } = await supabase.from('bookings').insert([bookingData]);
-    setLoading(false);
+    try {
+      const order = await createRazorpayOrder({
+        amount: Math.round(totalPrice * 100),
+        currency: 'INR',
+        receipt: `receipt_${Date.now()}`,
+        notes: {
+          bookingType,
+          customerName,
+          customerEmail,
+          customerPhone,
+        },
+      });
 
-    if (err) {
-      setError('Failed to submit booking. Please try again or call us.');
-    } else {
-      setSuccess(true);
+      const scriptLoaded = await loadRazorpayScript('https://checkout.razorpay.com/v1/checkout.js');
+      if (!scriptLoaded) {
+        throw new Error('Unable to load Razorpay checkout');
+      }
+
+      const RazorpayClass = (window as any).Razorpay;
+      if (!RazorpayClass) {
+        throw new Error('Razorpay SDK not available');
+      }
+
+      const options = {
+        key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID ?? '',
+        amount: order.amount,
+        currency: order.currency,
+        name: 'Rainbow Holidays',
+        description: 'Booking payment',
+        order_id: order.id,
+        prefill: {
+          name: customerName,
+          email: customerEmail,
+          contact: customerPhone,
+        },
+        theme: { color: '#16a34a' },
+        handler: async (response: any) => {
+          try {
+            const verification = await verifyRazorpayPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              booking: bookingData,
+            });
+
+            if (verification.valid) {
+              setSuccess(true);
+            } else {
+              setError('Payment verification failed. Please contact support.');
+            }
+          } catch (err) {
+            console.error(err);
+            setError('Payment verification failed. Please try again.');
+          } finally {
+            setLoading(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setLoading(false);
+          },
+        },
+      };
+
+      const rzp = new RazorpayClass(options);
+      rzp.on('payment.failed', (response: any) => {
+        console.error('Razorpay payment failed:', response);
+        setError('Payment failed. Please try another payment method or contact support.');
+        setLoading(false);
+      });
+
+      rzp.open();
+    } catch (err) {
+      console.error(err);
+      setError((err as Error).message || 'Failed to process payment. Please try again.');
+      setLoading(false);
     }
   }
 

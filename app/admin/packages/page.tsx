@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import type { Package } from '@/lib/types';
 import { Plus, Pencil, Trash2, ArrowLeft, Check, X, Save, Clock, MapPin } from 'lucide-react';
+import { fetchPackages, createBackendPackage, updateBackendPackage, deleteBackendPackage } from '@/lib/api';
 
 const categories = ['leisure', 'adventure', 'honeymoon', 'family', 'pilgrimage'];
 
@@ -32,15 +33,34 @@ export default function AdminPackagesPage() {
       if (!session) { router.push('/auth'); return; }
       const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
       if (profile?.role !== 'admin') { router.push('/'); return; }
-      await fetchPackages();
+      await loadPackages();
       setLoading(false);
     }
     init();
   }, []);
 
-  async function fetchPackages() {
-    const { data } = await supabase.from('packages').select('*').order('created_at', { ascending: false });
-    setPackages((data as Package[]) ?? []);
+  async function loadPackages() {
+    try {
+      const apiPackages = await fetchPackages();
+      setPackages((apiPackages as any[]).map((pkg) => ({
+        id: pkg._id || pkg.id,
+        name: pkg.name || pkg.title || 'Package',
+        days: pkg.days || Number(pkg.duration?.match(/\d+/)?.[0] ?? 1),
+        destinations: pkg.destinations || [],
+        price: pkg.price || 0,
+        description: pkg.description || '',
+        image_url: pkg.image_url || pkg.image || '',
+        itinerary: pkg.itinerary || [],
+        highlights: pkg.highlights || [],
+        available: pkg.available ?? true,
+        category: pkg.category || 'leisure',
+        created_at: pkg.createdAt || pkg.created_at || '',
+        updated_at: pkg.updatedAt || pkg.updated_at || '',
+      })) as Package[]);
+    } catch (error) {
+      console.error('Failed to load packages:', error);
+      setPackages([]);
+    }
   }
 
   function openAdd() {
@@ -52,7 +72,18 @@ export default function AdminPackagesPage() {
   }
 
   function openEdit(p: Package) {
-    setForm({ name: p.name, days: p.days, destinations: p.destinations, price: p.price, description: p.description, image_url: p.image_url, itinerary: p.itinerary, highlights: p.highlights, available: p.available, category: p.category });
+    setForm({
+      name: p.name,
+      days: p.days,
+      destinations: p.destinations,
+      price: p.price,
+      description: p.description,
+      image_url: p.image_url,
+      itinerary: p.itinerary,
+      highlights: p.highlights,
+      available: p.available,
+      category: p.category,
+    });
     setDestinationsInput(p.destinations.join(', '));
     setHighlightsInput(p.highlights.join('\n'));
     setEditingId(p.id);
@@ -65,25 +96,41 @@ export default function AdminPackagesPage() {
     const highlights = highlightsInput.split('\n').map((h) => h.trim()).filter(Boolean);
     const payload = { ...form, destinations, highlights };
 
-    if (editingId) {
-      await supabase.from('packages').update(payload).eq('id', editingId);
-    } else {
-      await supabase.from('packages').insert([payload]);
+    try {
+      if (editingId) {
+        await updateBackendPackage(editingId, payload);
+      } else {
+        await createBackendPackage(payload);
+      }
+      setShowForm(false);
+      await loadPackages();
+    } catch (error) {
+      console.error('Failed to save package:', error);
+      alert('Unable to save package. Check console for details.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
-    setShowForm(false);
-    await fetchPackages();
   }
 
   async function handleDelete(id: string) {
     if (!confirm('Delete this package?')) return;
-    await supabase.from('packages').delete().eq('id', id);
-    await fetchPackages();
+    try {
+      await deleteBackendPackage(id);
+      await loadPackages();
+    } catch (error) {
+      console.error('Failed to delete package:', error);
+      alert('Unable to delete package.');
+    }
   }
 
   async function toggleAvailable(id: string, current: boolean) {
-    await supabase.from('packages').update({ available: !current }).eq('id', id);
-    await fetchPackages();
+    try {
+      await updateBackendPackage(id, { available: !current });
+      await loadPackages();
+    } catch (error) {
+      console.error('Failed to update availability:', error);
+      alert('Unable to update availability.');
+    }
   }
 
   const categoryColors: Record<string, string> = {
